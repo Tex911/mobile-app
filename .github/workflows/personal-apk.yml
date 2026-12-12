@@ -1,0 +1,136 @@
+# SPDX-License-Identifier: MPL-2.0
+# Builds a locally signed APK for personal testing only.
+# No store submission, release publication, or repository source modification.
+name: Personal Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/personal-apk.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: personal-android-apk
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out mobile app
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: app
+          persist-credentials: false
+
+      - name: Read pinned installer toolchain
+        working-directory: app
+        run: grep -E '^[A-Z_]+=' eas/pins.env >> "$GITHUB_ENV"
+
+      - name: Check out the pinned installer source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NBTFoundry/installer
+          ref: ${{ env.INSTALLER_REF }}
+          path: installer
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform and pinned NDK
+        run: |
+          sdkmanager --install "platforms;android-37" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Install Rust and cargo-ndk
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target aarch64-linux-android
+          rustup default "$RUST_TOOLCHAIN"
+          cargo install cargo-ndk --locked --version "$CARGO_NDK_VERSION"
+
+      - name: Install app dependencies
+        working-directory: app
+        run: |
+          corepack enable
+          yarn install --immutable
+
+      - name: Build installer core with NBTFoundry's manager public key
+        working-directory: app
+        env:
+          NBT_INSTALLER_SOURCE: ${{ github.workspace }}/installer
+          NBT_MANAGER_PUBLIC_KEY: ${{ github.workspace }}/app/eas/manager-public.pem
+        run: env -u NBT_MANAGER_RELEASE bash scripts/build-installer-core.sh --release
+
+      - name: Generate Android project
+        working-directory: app
+        env:
+          NBT_VERSION_CODE: "10001"
+          NBT_UPDATES: "0"
+          CI: "1"
+        run: yarn expo prebuild --platform android --clean --no-install
+
+      - name: Build release APK
+        working-directory: app
+        env:
+          NBT_VERSION_CODE: "10001"
+          NBT_UPDATES: "0"
+        run: ./android/gradlew -p android --no-daemon --console=plain :app:assembleRelease
+
+      - name: Sign and verify installable APK
+        working-directory: app
+        run: |
+          set -euo pipefail
+          APK_IN="$(find android/app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' -print -quit)"
+          test -n "$APK_IN"
+          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V | tail -n 1)"
+          test -n "$BUILD_TOOLS"
+          TOOLS="$ANDROID_HOME/build-tools/$BUILD_TOOLS"
+          PASSWORD="$(openssl rand -hex 24)"
+          echo "::add-mask::$PASSWORD"
+          echo "KEYSTORE_PASSWORD=$PASSWORD" >> "$GITHUB_ENV"
+          keytool -genkeypair -noprompt \
+            -keystore "$RUNNER_TEMP/nbt-personal-test.jks" \
+            -storepass "$PASSWORD" -keypass "$PASSWORD" \
+            -alias nbt-personal-test -keyalg RSA -keysize 2048 -validity 3650 \
+            -dname "CN=NBT Manager Personal Test"
+          "$TOOLS/zipalign" -f -p 4 "$APK_IN" "$RUNNER_TEMP/app-aligned.apk"
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          "$TOOLS/apksigner" sign \
+            --ks "$RUNNER_TEMP/nbt-personal-test.jks" \
+            --ks-key-alias nbt-personal-test \
+            --ks-pass env:KEYSTORE_PASSWORD \
+            --key-pass env:KEYSTORE_PASSWORD \
+            --out "$GITHUB_WORKSPACE/out/NBT-Manager-personal.apk" \
+            "$RUNNER_TEMP/app-aligned.apk"
+          "$TOOLS/apksigner" verify --verbose "$GITHUB_WORKSPACE/out/NBT-Manager-personal.apk"
+          "$TOOLS/aapt" dump badging "$GITHUB_WORKSPACE/out/NBT-Manager-personal.apk" | head -n 1
+          rm -f "$RUNNER_TEMP/nbt-personal-test.jks" "$RUNNER_TEMP/app-aligned.apk"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: NBT-Manager-personal-APK
+          path: out/NBT-Manager-personal.apk
+          if-no-files-found: error
+          retention-days: 7
