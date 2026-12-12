@@ -77,7 +77,7 @@ jobs:
       - name: Install Android platform and pinned NDK
         run: |
           # Expo SDK 58 / React Native 0.88 uses API 37 and NDK r27b.
-          sdkmanager --channel=3 --install "platforms;android-37" "build-tools;37.0.0" "ndk;27.1.12297006"
+          sdkmanager --install "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006" >> "$GITHUB_ENV"
 
       - name: Install Rust and cargo-ndk
