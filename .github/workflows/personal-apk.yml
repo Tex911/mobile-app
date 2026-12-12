@@ -64,9 +64,18 @@ jobs:
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
           echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
 
+      - name: Accept Android SDK licenses
+        run: |
+          # sdkmanager may close stdin early; yes then receives SIGPIPE.
+          # Keep the pipeline's status equal to sdkmanager's status.
+          set +o pipefail
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager_status=$?
+          set -o pipefail
+          exit "$sdkmanager_status"
+
       - name: Install Android platform and pinned NDK
         run: |
-          yes | sdkmanager --licenses >/dev/null
           sdkmanager --install "platforms;android-37" "build-tools;35.0.0" "ndk;27.2.12479018"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
 
