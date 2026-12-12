@@ -124,7 +124,8 @@ jobs:
             --out "$GITHUB_WORKSPACE/out/NBT-Manager-personal.apk" \
             "$RUNNER_TEMP/app-aligned.apk"
           "$TOOLS/apksigner" verify --verbose "$GITHUB_WORKSPACE/out/NBT-Manager-personal.apk"
-          "$TOOLS/aapt" dump badging "$GITHUB_WORKSPACE/out/NBT-Manager-personal.apk" | head -n 1
+          "$TOOLS/aapt" dump badging "$GITHUB_WORKSPACE/out/NBT-Manager-personal.apk" > "$RUNNER_TEMP/apk-badging.txt"
+          grep -m1 "^package:" "$RUNNER_TEMP/apk-badging.txt"
           rm -f "$RUNNER_TEMP/nbt-personal-test.jks" "$RUNNER_TEMP/app-aligned.apk"
 
       - name: Upload APK
